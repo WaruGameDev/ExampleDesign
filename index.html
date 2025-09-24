@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Planificador de Habitaciones 3D</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; /* Evita el scroll de la página */
+        }
+        #container3d {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+        }
+        .ui-panel {
+            position: absolute;
+            z-index: 10;
+        }
+        .toast {
+            visibility: hidden;
+            min-width: 250px;
+            background-color: #ef4444;
+            color: #fff;
+            text-align: center;
+            border-radius: 8px;
+            padding: 16px;
+            position: fixed;
+            z-index: 20;
+            left: 50%;
+            transform: translateX(-50%);
+            bottom: 30px;
+            opacity: 0;
+            transition: opacity 0.5s, visibility 0.5s;
+        }
+        .toast.show {
+            visibility: visible;
+            opacity: 1;
+        }
+    </style>
+</head>
+<body class="bg-gray-100">
+
+    <div id="container3d"></div>
+
+    <!-- Panel Izquierdo: Controles y Muebles -->
+    <div id="main-controls-panel" class="ui-panel top-4 left-4 bg-white/80 backdrop-blur-sm p-6 rounded-xl shadow-lg w-80 max-h-[calc(100vh-2rem)] flex flex-col">
+        <h1 class="text-2xl font-bold text-gray-800 mb-4">Planificador 3D</h1>
+
+        <!-- Dimensiones de la Habitación -->
+        <div class="mb-6">
+            <h2 class="text-lg font-semibold text-gray-700 mb-3">Dimensiones del Plano</h2>
+            <p class="text-sm text-gray-600 mb-3">Define el tamaño de la habitación dibujando en una vista superior.</p>
+            <button id="drawing-mode-btn" class="w-full bg-indigo-600 text-white py-2 px-4 rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition">Modo Dibujo 2D</button>
+        </div>
+
+        <!-- Lista de Muebles para Añadir -->
+        <div id="furniture-list-panel" class="mb-6">
+            <h2 class="text-lg font-semibold text-gray-700 mb-3">Añadir Muebles</h2>
+            <div id="furniture-buttons" class="grid grid-cols-2 gap-2">
+                <!-- Botones se generan dinámicamente -->
+            </div>
+        </div>
+        
+        <!-- Controles de Objeto Seleccionado -->
+        <div id="selection-controls" class="mb-6 hidden">
+            <h2 class="text-lg font-semibold text-gray-700 mb-3">Objeto Seleccionado</h2>
+             <p id="selection-name" class="font-medium text-gray-800"></p>
+            <div class="flex space-x-2 mt-2">
+                <button id="rotate-object" class="w-full bg-gray-500 text-white py-2 px-4 rounded-md hover:bg-gray-600 transition">Rotar 90°</button>
+                <button id="delete-object" class="w-full bg-red-600 text-white py-2 px-4 rounded-md hover:bg-red-700 transition">Eliminar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Panel Derecho: Inventario y Costo -->
+    <div id="inventory-panel" class="ui-panel top-4 right-4 bg-white/80 backdrop-blur-sm p-6 rounded-xl shadow-lg w-80 max-h-[calc(100vh-2rem)] flex flex-col">
+        <h2 class="text-lg font-semibold text-gray-700 mb-3">Inventario de Muebles</h2>
+        <div id="inventory-list" class="flex-grow overflow-y-auto pr-2">
+            <p class="text-gray-500">Aún no hay muebles.</p>
+        </div>
+        <div class="mt-4 pt-4 border-t border-gray-200">
+            <div class="flex justify-between items-center">
+                <span class="text-lg font-bold text-gray-800">Costo Total:</span>
+                <span id="total-cost" class="text-xl font-bold text-indigo-600">$0</span>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Panel de Modo Dibujo -->
+    <div id="drawing-mode-panel" class="ui-panel bottom-4 left-1/2 -translate-x-1/2 bg-white/80 backdrop-blur-sm p-4 rounded-xl shadow-lg w-auto flex flex-col items-center hidden">
+        <p class="text-gray-700 font-semibold">Modo Dibujo 2D Activado</p>
+        <p class="text-sm text-gray-600">Haz clic y arrastra sobre el plano para definir las dimensiones.</p>
+        <button id="exit-drawing-mode-btn" class="mt-3 w-full bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 transition">Confirmar y Volver a 3D</button>
+    </div>
+    
+    <!-- Toast para notificaciones -->
+    <div id="toast" class="toast">No se pueden superponer los objetos.</div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- VARIABLES GLOBALES ---
+        let scene, renderer, controls;
+        let perspectiveCamera, orthographicCamera, activeCamera;
+        let plane, grid;
+        let raycaster, pointer;
+        
+        const placedObjects = [];
+        let selectedObject = null;
+        let isDragging = false;
+        const dragOffset = new THREE.Vector3();
+
+        // Variables de modo dibujo
+        let isDrawingMode = false;
+        let isDrawingPlane = false;
+        const drawStartPoint = new THREE.Vector3();
+        const referencePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // Plano de referencia en Y=0
+
+        const container = document.getElementById('container3d');
+        
+        const furnitureCatalog = {
+            sofa: { name: 'Sofá', w: 2.2, h: 0.8, d: 1, cost: 500, color: 0x5a6a62, type: 'furniture' },
+            mesa_centro: { name: 'Mesa de Centro', w: 1, h: 0.4, d: 0.6, cost: 120, color: 0x966F33, type: 'furniture', isSurface: true },
+            silla: { name: 'Silla', w: 0.5, h: 0.9, d: 0.5, cost: 80, color: 0xccb396, type: 'furniture' },
+            alfombra: { name: 'Alfombra', w: 3, h: 0.02, d: 2, cost: 150, color: 0xab3434, type: 'furniture' },
+            planta: { name: 'Planta', w: 0.3, h: 0.5, d: 0.3, cost: 40, color: 0x228B22, type: 'decoration' },
+            lampara: { name: 'Lámpara', w: 0.2, h: 0.4, d: 0.2, cost: 60, color: 0xffd700, type: 'decoration' }
+        };
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf0f0f0);
+
+            // Cámaras
+            perspectiveCamera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            perspectiveCamera.position.set(5, 8, 10);
+            perspectiveCamera.lookAt(0, 0, 0);
+
+            const aspect = window.innerWidth / window.innerHeight;
+            orthographicCamera = new THREE.OrthographicCamera(-10 * aspect, 10 * aspect, 10, -10, 0.1, 1000);
+            orthographicCamera.position.set(0, 20, 0);
+            orthographicCamera.lookAt(0, 0, 0);
+
+            activeCamera = perspectiveCamera;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            container.appendChild(renderer.domElement);
+
+            controls = new OrbitControls(perspectiveCamera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.screenSpacePanning = false;
+            controls.maxPolarAngle = Math.PI / 2.1;
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(10, 15, 10);
+            directionalLight.castShadow = true;
+            directionalLight.shadow.mapSize.width = 2048;
+            directionalLight.shadow.mapSize.height = 2048;
+            scene.add(directionalLight);
+
+            raycaster = new THREE.Raycaster();
+            pointer = new THREE.Vector2();
+
+            updateRoomDimensions(10, 8); // Habitación inicial
+
+            window.addEventListener('resize', onWindowResize);
+            container.addEventListener('pointerdown', onPointerDown);
+            container.addEventListener('pointermove', onPointerMove);
+            container.addEventListener('pointerup', onPointerUp);
+            document.getElementById('drawing-mode-btn').addEventListener('click', enterDrawingMode);
+            document.getElementById('exit-drawing-mode-btn').addEventListener('click', exitDrawingMode);
+            document.getElementById('rotate-object').addEventListener('click', rotateSelectedObject);
+            document.getElementById('delete-object').addEventListener('click', deleteSelectedObject);
+
+            populateFurnitureButtons();
+            updateInventory();
+            animate();
+        }
+        
+        function updateRoomDimensions(width, depth, center = new THREE.Vector3(0, 0, 0)) {
+            if (plane) scene.remove(plane);
+            if (grid) scene.remove(grid);
+
+            const planeGeometry = new THREE.PlaneGeometry(width, depth);
+            const planeMaterial = new THREE.MeshStandardMaterial({ color: 0xcccccc, side: THREE.DoubleSide });
+            plane = new THREE.Mesh(planeGeometry, planeMaterial);
+            plane.rotation.x = -Math.PI / 2;
+            plane.position.copy(center);
+            plane.receiveShadow = true;
+            scene.add(plane);
+
+            grid = new THREE.GridHelper(Math.max(width, depth), Math.max(width, depth));
+            grid.position.copy(center);
+            grid.material.opacity = 0.2;
+            grid.material.transparent = true;
+            scene.add(grid);
+        }
+
+        function clearAllObjects() {
+            deselectObject();
+            placedObjects.forEach(obj => scene.remove(obj));
+            placedObjects.length = 0; // Vaciar el array
+            updateInventory();
+        }
+
+        function enterDrawingMode() {
+            clearAllObjects();
+            isDrawingMode = true;
+            activeCamera = orthographicCamera;
+            controls.enabled = false;
+            document.getElementById('main-controls-panel').classList.add('hidden');
+            document.getElementById('inventory-panel').classList.add('hidden');
+            document.getElementById('drawing-mode-panel').classList.remove('hidden');
+        }
+
+        function exitDrawingMode() {
+            isDrawingMode = false;
+            activeCamera = perspectiveCamera;
+            controls.enabled = true;
+            document.getElementById('main-controls-panel').classList.remove('hidden');
+            document.getElementById('inventory-panel').classList.remove('hidden');
+            document.getElementById('drawing-mode-panel').classList.add('hidden');
+        }
+
+        function addObject(key) {
+            const data = furnitureCatalog[key];
+            const geometry = new THREE.BoxGeometry(data.w, data.h, data.d);
+            const material = new THREE.MeshStandardMaterial({ color: data.color });
+            const object = new THREE.Mesh(geometry, material);
+
+            object.castShadow = true;
+            object.receiveShadow = true;
+            object.userData = { ...data, id: THREE.MathUtils.generateUUID(), key };
+            object.position.set(plane.position.x, data.h / 2, plane.position.z);
+            
+            scene.add(object);
+            placedObjects.push(object);
+            updateInventory();
+            selectObject(object);
+        }
+        
+        function onPointerDown(event) {
+            if (event.target !== renderer.domElement) return;
+            updatePointer(event);
+            raycaster.setFromCamera(pointer, activeCamera);
+
+            if (isDrawingMode) {
+                const intersectionPoint = new THREE.Vector3();
+                raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
+                drawStartPoint.copy(intersectionPoint);
+                isDrawingPlane = true;
+            } else { // 3D Mode
+                const intersects = raycaster.intersectObjects(placedObjects);
+                if (intersects.length > 0) {
+                    const clickedObject = intersects[0].object;
+                    selectObject(clickedObject);
+                    isDragging = true;
+                    controls.enabled = false;
+                    const intersectionPoint = new THREE.Vector3();
+                    raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
+                    if (intersectionPoint) {
+                        dragOffset.copy(intersectionPoint).sub(selectedObject.position);
+                    }
+                } else {
+                    deselectObject();
+                }
+            }
+        }
+        
+        function onPointerMove(event) {
+            updatePointer(event);
+            raycaster.setFromCamera(pointer, activeCamera);
+            const intersectionPoint = new THREE.Vector3();
+            raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
+
+            if (isDrawingMode && isDrawingPlane) {
+                const currentPoint = intersectionPoint;
+                const width = Math.abs(currentPoint.x - drawStartPoint.x);
+                const depth = Math.abs(currentPoint.z - drawStartPoint.z);
+                const centerX = (currentPoint.x + drawStartPoint.x) / 2;
+                const centerZ = (currentPoint.z + drawStartPoint.z) / 2;
+                updateRoomDimensions(width, depth, new THREE.Vector3(centerX, 0, centerZ));
+            } else if (isDragging && selectedObject) { // 3D Mode Dragging
+                const point = intersectionPoint;
+                const newPos = point.sub(dragOffset);
+                newPos.x = Math.round(newPos.x * 2) / 2;
+                newPos.z = Math.round(newPos.z * 2) / 2;
+
+                const objectHeight = selectedObject.userData.h;
+                const { collision, onSurface } = checkCollision(selectedObject, newPos);
+
+                if (onSurface) {
+                    selectedObject.position.set(newPos.x, onSurface.position.y + onSurface.userData.h / 2 + objectHeight / 2, newPos.z);
+                    setObjectColor(selectedObject, 0x00ff00);
+                } else {
+                    selectedObject.position.set(newPos.x, objectHeight / 2, newPos.z);
+                    if (collision) {
+                        setObjectColor(selectedObject, 0xff0000);
+                    } else {
+                        resetObjectColor(selectedObject);
+                    }
+                }
+            }
+        }
+        
+        function onPointerUp(event) {
+            if (isDrawingMode) {
+                isDrawingPlane = false;
+            } else if (isDragging && selectedObject) {
+                const { collision, onSurface } = checkCollision(selectedObject);
+                if (!onSurface && collision) {
+                    showToast("No se puede colocar el objeto aquí.");
+                } else {
+                    resetObjectColor(selectedObject);
+                }
+            }
+            isDragging = false;
+            if (!isDrawingMode) {
+                controls.enabled = true;
+            }
+        }
+
+        function checkCollision(movingObject, newPosition) {
+            const movingBox = new THREE.Box3().setFromObject(movingObject);
+            if (newPosition) {
+                movingBox.translate(newPosition.clone().sub(movingObject.position));
+            }
+
+            let collision = false;
+            let onSurface = null;
+
+            for (const obj of placedObjects) {
+                if (obj.uuid === movingObject.uuid) continue;
+
+                const staticBox = new THREE.Box3().setFromObject(obj);
+
+                if (movingBox.intersectsBox(staticBox)) {
+                    if (movingObject.userData.type === 'decoration' && obj.userData.isSurface) {
+                        onSurface = obj;
+                        return { collision: false, onSurface };
+                    }
+                    collision = true;
+                }
+            }
+            return { collision, onSurface };
+        }
+
+        function selectObject(object) {
+            if (selectedObject && selectedObject !== object) {
+                deselectObject();
+            }
+            selectedObject = object;
+            
+            const outlineMaterial = new THREE.MeshBasicMaterial({ color: 0x00ffff, side: THREE.BackSide });
+            const outline = new THREE.Mesh(object.geometry, outlineMaterial);
+            outline.scale.multiplyScalar(1.05);
+            outline.name = 'outline';
+            selectedObject.add(outline);
+
+            document.getElementById('selection-controls').classList.remove('hidden');
+            document.getElementById('selection-name').innerText = selectedObject.userData.name;
+        }
+
+        function deselectObject() {
+            if (selectedObject) {
+                resetObjectColor(selectedObject);
+                const outline = selectedObject.getObjectByName('outline');
+                if (outline) {
+                    selectedObject.remove(outline);
+                }
+            }
+            selectedObject = null;
+            document.getElementById('selection-controls').classList.add('hidden');
+        }
+
+        function rotateSelectedObject() {
+            if (selectedObject) {
+                selectedObject.rotation.y += Math.PI / 2;
+                const { collision } = checkCollision(selectedObject);
+                if (collision) {
+                    setObjectColor(selectedObject, 0xff0000);
+                } else {
+                    resetObjectColor(selectedObject);
+                }
+            }
+        }
+
+        function deleteSelectedObject() {
+            if (selectedObject) {
+                const index = placedObjects.findIndex(o => o.uuid === selectedObject.uuid);
+                if (index > -1) {
+                    placedObjects.splice(index, 1);
+                }
+                scene.remove(selectedObject);
+                deselectObject();
+                updateInventory();
+            }
+        }
+        
+        function populateFurnitureButtons() {
+            const container = document.getElementById('furniture-buttons');
+            container.innerHTML = '';
+            for (const key in furnitureCatalog) {
+                const item = furnitureCatalog[key];
+                const button = document.createElement('button');
+                button.className = "bg-white p-2 border rounded-md text-sm text-gray-700 hover:bg-gray-50 text-left transition";
+                button.innerHTML = `<span>${item.name}</span><br><span class="text-xs text-gray-500">$${item.cost}</span>`;
+                button.onclick = () => addObject(key);
+                container.appendChild(button);
+            }
+        }
+        
+        function updateInventory() {
+            const list = document.getElementById('inventory-list');
+            const totalCostEl = document.getElementById('total-cost');
+            let totalCost = 0;
+
+            if (placedObjects.length === 0) {
+                list.innerHTML = `<p class="text-gray-500">Aún no hay muebles.</p>`;
+                totalCostEl.innerText = '$0';
+                return;
+            }
+
+            list.innerHTML = '';
+            placedObjects.forEach(obj => {
+                const item = document.createElement('div');
+                item.className = "flex justify-between items-center p-2 rounded-md hover:bg-gray-100 cursor-pointer";
+                item.innerHTML = `
+                    <span class="text-gray-800">${obj.userData.name}</span>
+                    <span class="font-medium text-gray-600">$${obj.userData.cost}</span>
+                `;
+                item.onclick = () => selectObject(obj);
+                list.appendChild(item);
+                totalCost += obj.userData.cost;
+            });
+
+            totalCostEl.innerText = `$${totalCost}`;
+        }
+
+        function setObjectColor(object, color) {
+             object.material.color.setHex(color);
+        }
+
+        function resetObjectColor(object) {
+            object.material.color.setHex(object.userData.color);
+        }
+
+        function updatePointer(event) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+            pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+        }
+
+        function onWindowResize() {
+            const aspect = window.innerWidth / window.innerHeight;
+            
+            perspectiveCamera.aspect = aspect;
+            perspectiveCamera.updateProjectionMatrix();
+
+            orthographicCamera.left = -10 * aspect;
+            orthographicCamera.right = 10 * aspect;
+            orthographicCamera.top = 10;
+            orthographicCamera.bottom = -10;
+            orthographicCamera.updateProjectionMatrix();
+
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            toast.innerText = message;
+            toast.classList.add('show');
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (controls.enabled) {
+                 controls.update();
+            }
+            renderer.render(scene, activeCamera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
+
