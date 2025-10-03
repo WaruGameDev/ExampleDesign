@@ -59,8 +59,47 @@
         <!-- Dimensiones de la Habitación -->
         <div class="mb-6">
             <h2 class="text-lg font-semibold text-gray-700 mb-3">Dimensiones del Plano</h2>
-            <p class="text-sm text-gray-600 mb-3">Define el tamaño de la habitación dibujando en una vista superior.</p>
-            <button id="drawing-mode-btn" class="w-full bg-indigo-600 text-white py-2 px-4 rounded-md hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition">Modo Dibujo 2D</button>
+            <p class="text-sm text-gray-600 mb-4">Ajusta el tamaño de la habitación con los controles deslizantes y visualiza la vista superior simplificada.</p>
+            <div class="space-y-4">
+                <div>
+                    <label for="room-width-slider" class="flex justify-between text-sm font-medium text-gray-700">
+                        <span>Ancho</span>
+                        <span id="room-width-value" class="text-indigo-600">10.0 m</span>
+                    </label>
+                    <input id="room-width-slider" type="range" min="4" max="20" step="0.5" value="10" class="w-full accent-indigo-600">
+                </div>
+                <div>
+                    <label for="room-depth-slider" class="flex justify-between text-sm font-medium text-gray-700">
+                        <span>Profundidad</span>
+                        <span id="room-depth-value" class="text-indigo-600">8.0 m</span>
+                    </label>
+                    <input id="room-depth-slider" type="range" min="4" max="20" step="0.5" value="8" class="w-full accent-indigo-600">
+                </div>
+                <div>
+                    <p class="text-sm font-medium text-gray-700 mb-2">Vista superior</p>
+                    <div id="room-preview-wrapper" class="relative h-40 rounded-lg bg-gradient-to-br from-gray-100 to-gray-200 border border-gray-300 overflow-hidden">
+                        <div class="absolute inset-0 grid grid-cols-4 grid-rows-4 opacity-30">
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                            <div class="border border-gray-300"></div>
+                        </div>
+                        <div id="room-preview" class="absolute border-2 border-indigo-500 bg-indigo-200/60 rounded-lg shadow-inner"></div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- Lista de Muebles para Añadir -->
@@ -96,13 +135,6 @@
         </div>
     </div>
     
-    <!-- Panel de Modo Dibujo -->
-    <div id="drawing-mode-panel" class="ui-panel bottom-4 left-1/2 -translate-x-1/2 bg-white/80 backdrop-blur-sm p-4 rounded-xl shadow-lg w-auto flex flex-col items-center hidden">
-        <p class="text-gray-700 font-semibold">Modo Dibujo 2D Activado</p>
-        <p class="text-sm text-gray-600">Haz clic y arrastra sobre el plano para definir las dimensiones.</p>
-        <button id="exit-drawing-mode-btn" class="mt-3 w-full bg-green-600 text-white py-2 px-4 rounded-md hover:bg-green-700 transition">Confirmar y Volver a 3D</button>
-    </div>
-    
     <!-- Toast para notificaciones -->
     <div id="toast" class="toast">No se pueden superponer los objetos.</div>
 
@@ -130,13 +162,18 @@
         let isDragging = false;
         const dragOffset = new THREE.Vector3();
 
-        // Variables de modo dibujo
-        let isDrawingMode = false;
-        let isDrawingPlane = false;
-        const drawStartPoint = new THREE.Vector3();
         const referencePlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); // Plano de referencia en Y=0
 
         const container = document.getElementById('container3d');
+        const widthSlider = document.getElementById('room-width-slider');
+        const depthSlider = document.getElementById('room-depth-slider');
+        const widthValueLabel = document.getElementById('room-width-value');
+        const depthValueLabel = document.getElementById('room-depth-value');
+        const previewWrapper = document.getElementById('room-preview-wrapper');
+        const previewRect = document.getElementById('room-preview');
+
+        let roomWidth = parseFloat(widthSlider.value);
+        let roomDepth = parseFloat(depthSlider.value);
         
         const furnitureCatalog = {
             sofa: { name: 'Sofá', w: 2.2, h: 0.8, d: 1, cost: 500, color: 0x5a6a62, type: 'furniture' },
@@ -187,14 +224,16 @@
             raycaster = new THREE.Raycaster();
             pointer = new THREE.Vector2();
 
-            updateRoomDimensions(10, 8); // Habitación inicial
+            updateRoomDimensions(roomWidth, roomDepth); // Habitación inicial
+            updateRoomPreview(roomWidth, roomDepth);
+            updateRoomLabels();
 
             window.addEventListener('resize', onWindowResize);
             container.addEventListener('pointerdown', onPointerDown);
             container.addEventListener('pointermove', onPointerMove);
             container.addEventListener('pointerup', onPointerUp);
-            document.getElementById('drawing-mode-btn').addEventListener('click', enterDrawingMode);
-            document.getElementById('exit-drawing-mode-btn').addEventListener('click', exitDrawingMode);
+            widthSlider.addEventListener('input', handleRoomSliderChange);
+            depthSlider.addEventListener('input', handleRoomSliderChange);
             document.getElementById('rotate-object').addEventListener('click', rotateSelectedObject);
             document.getElementById('delete-object').addEventListener('click', deleteSelectedObject);
 
@@ -203,7 +242,47 @@
             animate();
         }
         
+        function handleRoomSliderChange() {
+            roomWidth = parseFloat(widthSlider.value);
+            roomDepth = parseFloat(depthSlider.value);
+            updateRoomDimensions(roomWidth, roomDepth);
+            clampObjectsToRoom();
+            updateRoomPreview(roomWidth, roomDepth);
+            updateRoomLabels();
+        }
+
+        function updateRoomLabels() {
+            widthValueLabel.textContent = `${roomWidth.toFixed(1)} m`;
+            depthValueLabel.textContent = `${roomDepth.toFixed(1)} m`;
+        }
+
+        function clampObjectsToRoom() {
+            const halfWidth = roomWidth / 2;
+            const halfDepth = roomDepth / 2;
+
+            placedObjects.forEach(obj => {
+                const itemWidth = obj.userData?.w || 0;
+                const itemDepth = obj.userData?.d || 0;
+                const maxX = Math.max(0, halfWidth - itemWidth / 2);
+                const maxZ = Math.max(0, halfDepth - itemDepth / 2);
+                obj.position.x = THREE.MathUtils.clamp(obj.position.x, -maxX, maxX);
+                obj.position.z = THREE.MathUtils.clamp(obj.position.z, -maxZ, maxZ);
+            });
+        }
+
+        function updateRoomPreview(width, depth) {
+            if (!previewRect || !previewWrapper) return;
+            const widthPercent = (width / parseFloat(widthSlider.max)) * 100;
+            const depthPercent = (depth / parseFloat(depthSlider.max)) * 100;
+            previewRect.style.width = `${widthPercent}%`;
+            previewRect.style.height = `${depthPercent}%`;
+            previewRect.style.left = `${(100 - widthPercent) / 2}%`;
+            previewRect.style.top = `${(100 - depthPercent) / 2}%`;
+        }
+
         function updateRoomDimensions(width, depth, center = new THREE.Vector3(0, 0, 0)) {
+            roomWidth = width;
+            roomDepth = depth;
             if (plane) scene.remove(plane);
             if (grid) scene.remove(grid);
 
@@ -220,32 +299,6 @@
             grid.material.opacity = 0.2;
             grid.material.transparent = true;
             scene.add(grid);
-        }
-
-        function clearAllObjects() {
-            deselectObject();
-            placedObjects.forEach(obj => scene.remove(obj));
-            placedObjects.length = 0; // Vaciar el array
-            updateInventory();
-        }
-
-        function enterDrawingMode() {
-            clearAllObjects();
-            isDrawingMode = true;
-            activeCamera = orthographicCamera;
-            controls.enabled = false;
-            document.getElementById('main-controls-panel').classList.add('hidden');
-            document.getElementById('inventory-panel').classList.add('hidden');
-            document.getElementById('drawing-mode-panel').classList.remove('hidden');
-        }
-
-        function exitDrawingMode() {
-            isDrawingMode = false;
-            activeCamera = perspectiveCamera;
-            controls.enabled = true;
-            document.getElementById('main-controls-panel').classList.remove('hidden');
-            document.getElementById('inventory-panel').classList.remove('hidden');
-            document.getElementById('drawing-mode-panel').classList.add('hidden');
         }
 
         function addObject(key) {
@@ -270,43 +323,29 @@
             updatePointer(event);
             raycaster.setFromCamera(pointer, activeCamera);
 
-            if (isDrawingMode) {
+            const intersects = raycaster.intersectObjects(placedObjects);
+            if (intersects.length > 0) {
+                const clickedObject = intersects[0].object;
+                selectObject(clickedObject);
+                isDragging = true;
+                controls.enabled = false;
                 const intersectionPoint = new THREE.Vector3();
                 raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
-                drawStartPoint.copy(intersectionPoint);
-                isDrawingPlane = true;
-            } else { // 3D Mode
-                const intersects = raycaster.intersectObjects(placedObjects);
-                if (intersects.length > 0) {
-                    const clickedObject = intersects[0].object;
-                    selectObject(clickedObject);
-                    isDragging = true;
-                    controls.enabled = false;
-                    const intersectionPoint = new THREE.Vector3();
-                    raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
-                    if (intersectionPoint) {
-                        dragOffset.copy(intersectionPoint).sub(selectedObject.position);
-                    }
-                } else {
-                    deselectObject();
+                if (intersectionPoint) {
+                    dragOffset.copy(intersectionPoint).sub(selectedObject.position);
                 }
+            } else {
+                deselectObject();
             }
         }
-        
+
         function onPointerMove(event) {
             updatePointer(event);
             raycaster.setFromCamera(pointer, activeCamera);
             const intersectionPoint = new THREE.Vector3();
             raycaster.ray.intersectPlane(referencePlane, intersectionPoint);
 
-            if (isDrawingMode && isDrawingPlane) {
-                const currentPoint = intersectionPoint;
-                const width = Math.abs(currentPoint.x - drawStartPoint.x);
-                const depth = Math.abs(currentPoint.z - drawStartPoint.z);
-                const centerX = (currentPoint.x + drawStartPoint.x) / 2;
-                const centerZ = (currentPoint.z + drawStartPoint.z) / 2;
-                updateRoomDimensions(width, depth, new THREE.Vector3(centerX, 0, centerZ));
-            } else if (isDragging && selectedObject) { // 3D Mode Dragging
+            if (isDragging && selectedObject) {
                 const point = intersectionPoint;
                 const newPos = point.sub(dragOffset);
                 newPos.x = Math.round(newPos.x * 2) / 2;
@@ -328,11 +367,9 @@
                 }
             }
         }
-        
-        function onPointerUp(event) {
-            if (isDrawingMode) {
-                isDrawingPlane = false;
-            } else if (isDragging && selectedObject) {
+
+        function onPointerUp() {
+            if (isDragging && selectedObject) {
                 const { collision, onSurface } = checkCollision(selectedObject);
                 if (!onSurface && collision) {
                     showToast("No se puede colocar el objeto aquí.");
@@ -341,9 +378,7 @@
                 }
             }
             isDragging = false;
-            if (!isDrawingMode) {
-                controls.enabled = true;
-            }
+            controls.enabled = true;
         }
 
         function checkCollision(movingObject, newPosition) {
